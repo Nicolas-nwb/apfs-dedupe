@@ -1595,7 +1595,7 @@ def replace_with_verified_clone(
     if not current_record_matches(target):
         raise DedupeError(f"Cible modifiée depuis le scan : {target.path}")
     parent = target.path.parent
-    temporary_name = f".{target.path.name}{TEMP_MARKER}{uuid.uuid4().hex}.tmp"
+    temporary_name = f".tmp{TEMP_MARKER}{uuid.uuid4().hex}.tmp"
     temporary = parent / temporary_name
     parent_fd: int | None = None
     source_fd: int | None = None

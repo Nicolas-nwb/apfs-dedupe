@@ -188,6 +188,24 @@ class APFSDedupeTest(unittest.TestCase):
         self.assertTrue(source.exists())
         self.assertEqual(source.read_bytes()[:6], b"BACKUP")
 
+    def test_long_target_name_does_not_cause_errno_63(self) -> None:
+        """Regression : un nom cible à la limite NAME_MAX ne doit pas produire
+        un nom temporaire trop long (Errno 63)."""
+        name_max = os.pathconf(self.root, "PC_NAME_MAX")
+        content = b"long-name-regression" * 65536
+        source = self.root / "source.bin"
+        target_name = "a" * name_max
+        target = self.root / target_name
+        write_independent(source, content)
+        write_independent(target, content)
+
+        self.assertTrue(self.replace(source, target))
+        self.assertEqual(source.read_bytes(), target.read_bytes())
+        self.assertEqual(app.clone_id(source), app.clone_id(target))
+        self.assertTrue(app.extended_flags(target) & app.EF_SHARES_ALL_BLOCKS)
+        temp_files = list(target.parent.glob(f"*{app.TEMP_MARKER}*.tmp"))
+        self.assertEqual(len(temp_files), 0)
+
     def test_target_metadata_is_preserved(self) -> None:
         content = b"metadata-preservation" * 8192
         source = self.root / "source.bin"
