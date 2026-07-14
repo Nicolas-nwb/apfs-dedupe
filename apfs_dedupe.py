@@ -2301,7 +2301,7 @@ def build_parser() -> argparse.ArgumentParser:
             command.add_argument(
                 "--min-size",
                 type=positive_minimum_size,
-                default=1,
+                default=4096,
                 help="Taille minimale en octets",
             )
             command.add_argument(
