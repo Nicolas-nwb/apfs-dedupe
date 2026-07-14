@@ -1,0 +1,15 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.backends._legacy:_Backend"
+
+[project]
+name = "apfs-dedupe"
+version = "1.0.0"
+description = "Reclaim disk space on APFS by deduplicating identical files via APFS clones"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+keywords = ["apfs", "deduplication", "macos"]
+
+[project.scripts]
+apfs-dedupe = "apfs_dedupe:main"

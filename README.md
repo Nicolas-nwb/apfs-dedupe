@@ -2,6 +2,18 @@
 
 Your disk is full of duplicates. Same file, copied across projects, cached by tools, duplicated by backups. `apfs_dedupe.py` finds every byte-identical file in your folders and replaces them with **APFS clones** — transparent, copy-on-write references that share physical storage while keeping each file independent. No hard links, no symlinks, no data loss. Just space back.
 
+## Install
+
+```zsh
+pip install git+https://github.com/neoroth/apfs-clone-dedupe
+```
+
+Then run:
+
+```zsh
+apfs-dedupe "$HOME/Documents"
+```
+
 ```mermaid
 flowchart LR
     subgraph BEFORE["Before: 2× the storage"]
