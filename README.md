@@ -26,6 +26,22 @@ Each file keeps its own inode, permissions, timestamps, ACLs, and extended attri
 
 The result is invisible to every application. Your files are exactly where you left them, with the same names, the same metadata, and the same behavior on write.
 
+```mermaid
+flowchart LR
+    subgraph BEFORE["Before: 2 files, 1 copy on disk"]
+        A["file_a.txt"] --> SHARED["📦 10 MB shared storage"]
+        B["file_b.txt"] --> SHARED
+    end
+    subgraph AFTER["After editing file_a.txt"]
+        A2["file_a.txt"] --> PRIVATE["2 MB private (changed blocks)"]
+        A2 --> SHARED2["8 MB still shared"]
+        B2["file_b.txt"] --> SHARED2
+    end
+    BEFORE -->|"edit file_a.txt"| AFTER
+```
+
+Only the blocks that actually changed are written separately. The rest stays shared — APFS copy-on-write at the block level, not the file level. This is what makes clones fundamentally different from copies: you don't pay the full price when you modify one side.
+
 ## Quick start
 
 ```zsh
