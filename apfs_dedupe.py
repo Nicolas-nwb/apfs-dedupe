@@ -2308,7 +2308,7 @@ def build_parser() -> argparse.ArgumentParser:
                 "--workers",
                 type=positive_workers,
                 default=DEFAULT_SCAN_WORKERS,
-                help=f"Lectures parallèles de 1 à {MAX_SCAN_WORKERS} (défaut : {DEFAULT_SCAN_WORKERS})",
+                help="Lectures parallèles — usage test uniquement, les benchmarks montrent qu'un seul worker est plus rapide sur disque APFS",
             )
     apply = subparsers.choices["apply"]
     # Compatibilité avec les commandes antérieures : cette option n'a plus d'effet.

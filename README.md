@@ -70,16 +70,6 @@ This tool is built for the paranoid. Every write is a multi-check transaction:
 - **Graceful interrupt** — a single `Ctrl-C` finishes the current transaction before stopping. No half-swapped files
 - **Recovery** — `recover` re-verifies every pending temporary against the journal before cleaning up. If the target changed, it refuses and preserves the original
 
-## Performance
-
-The first run is I/O-bound: every candidate is read for SHA-256, then read again for byte-by-byte comparison. Sequential by default. You can enable parallel reads with `--workers`:
-
-```zsh
-python3 apfs_dedupe.py "$HOME/Documents" --workers 4
-```
-
-Benchmark on your specific disk before increasing — more workers can slow down a contended drive. Already-cloned files are detected before re-hashing, so a second run skips the third read.
-
 ## Limitations
 
 - **APFS only** — requires `fclonefileat` and `renameatx_np`. Other filesystems are ignored
@@ -97,3 +87,15 @@ tests/run_apfs_integration.sh /path/to/a/small/git/repo
 ```
 
 Requires Docker (uses `alpine:3.21` by default). Creates a 1 GB APFS sparse bundle, copies a real Git tree twice, measures space savings, and runs the full test battery — copy-on-write, rollback, recovery, and Docker bind-mount isolation. The source Git tree is verified unchanged before and after.
+
+## Contributing
+
+Pull requests, issues, and ideas are welcome. Found a bug, have a use case this doesn't cover, or just want to make the tool better? Open an issue or submit a PR — every contribution is reviewed.
+
+Before sending a pull request, make sure the existing tests pass:
+
+```zsh
+python3 -m unittest tests.test_apfs_dedupe
+```
+
+New features should include tests. The integration test suite requires macOS + Docker and is run separately.
