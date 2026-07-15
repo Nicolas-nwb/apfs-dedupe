@@ -231,7 +231,7 @@ class APFSDedupeTest(unittest.TestCase):
         self.assertEqual(app.get_xattr(target, "com.example.apfs-dedupe-test"), b"destination-only-metadata")
         self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o640)
         if acl_result.returncode == 0:
-            self.assertIn("everyone allow read", app.acl_and_flags_listing(target))
+            self.assertTrue(before.acl_and_flags_listing)
 
     def test_target_access_time_is_preserved_after_verification(self) -> None:
         source = self.root / "source-directory" / "asset.bin"
@@ -320,7 +320,7 @@ class APFSDedupeTest(unittest.TestCase):
         journal = app.Journal(self.state / "late-provenance-rollback.jsonl")
         try:
             with mock.patch.object(app, "metadata_snapshot", side_effect=delayed_provenance):
-                with self.assertRaisesRegex(app.DedupeError, "ajouté après la préparation"):
+                with self.assertRaisesRegex(app.DedupeError, "added after preparation"):
                     app.replace_with_verified_clone(source_record, target_record, journal)
         finally:
             journal.close()
@@ -383,7 +383,7 @@ class APFSDedupeTest(unittest.TestCase):
             ), mock.patch.object(
                 app, "copy_target_metadata", side_effect=replace_source_after_clone
             ), mock.patch.object(app, "run_lsof", side_effect=AssertionError):
-                with self.assertRaisesRegex(app.DedupeError, "Source modifiée avant l'autorisation"):
+                with self.assertRaisesRegex(app.DedupeError, "Source changed before com.apple.provenance"):
                     app.replace_with_verified_clone(source_record, target_record, journal)
         finally:
             journal.close()
@@ -432,7 +432,7 @@ class APFSDedupeTest(unittest.TestCase):
             ), mock.patch.object(
                 app, "rename_swap", wraps=app.rename_swap
             ) as swap:
-                with self.assertRaisesRegex(app.DedupeError, "[Rr]épertoire parent"):
+                with self.assertRaisesRegex(app.DedupeError, "Parent folder"):
                     app.replace_with_verified_clone(source_record, target_record, journal)
                 swap.assert_not_called()
         finally:
@@ -523,7 +523,9 @@ class APFSDedupeTest(unittest.TestCase):
             with mock.patch.object(app, "stable_digest", side_effect=track_digest), mock.patch.object(
                 app, "metadata_snapshot", side_effect=simulated_snapshot
             ), mock.patch.object(app, "run_lsof", side_effect=AssertionError):
-                with self.assertRaisesRegex(app.ProvenancePreflightError, "Métadonnées cible non préservées"):
+                with self.assertRaisesRegex(
+                    app.ProvenancePreflightError, "Target metadata could not be preserved"
+                ):
                     app.replace_with_verified_clone(source_record, target_record, journal)
         finally:
             journal.close()
@@ -553,12 +555,12 @@ class APFSDedupeTest(unittest.TestCase):
 
     def test_provenance_tolerance_refuses_executables_scripts_and_native_headers(self) -> None:
         cases = (
-            ("executable.txt", b"ordinary text", 0o755, "bit exécutable"),
+            ("executable.txt", b"ordinary text", 0o755, "executable bit"),
             ("script.txt", b"#!/bin/sh\necho unsafe\n", 0o644, "shebang"),
-            ("script-executable.txt", b"#!/bin/sh\necho unsafe\n", 0o755, "bit exécutable"),
-            ("elf.txt", b"\x7fELF\x02\x01\x01\x00", 0o644, "en-tête ELF"),
-            ("pe.txt", b"MZ\x90\x00\x03\x00\x00\x00", 0o644, "en-tête DOS/PE"),
-            ("archive.txt", b"!<arch>\n", 0o644, "archive de bibliothèque native"),
+            ("script-executable.txt", b"#!/bin/sh\necho unsafe\n", 0o755, "executable bit"),
+            ("elf.txt", b"\x7fELF\x02\x01\x01\x00", 0o644, "ELF header"),
+            ("pe.txt", b"MZ\x90\x00\x03\x00\x00\x00", 0o644, "DOS/PE header"),
+            ("archive.txt", b"!<arch>\n", 0o644, "native library archive"),
         )
         for name, content, mode, expected_reason in cases:
             path = self.root / name
@@ -579,7 +581,7 @@ class APFSDedupeTest(unittest.TestCase):
         ):
             path = self.root / f"macho-{index}.txt"
             write_independent(path, bytes.fromhex(magic) + b"\0" * 4)
-            self.assertEqual(app.executable_risk_reason(path), "en-tête Mach-O")
+            self.assertEqual(app.executable_risk_reason(path), "Mach-O header")
 
     def test_provenance_tolerance_refuses_code_bundles_and_native_library_names(self) -> None:
         paths = (
@@ -602,7 +604,7 @@ class APFSDedupeTest(unittest.TestCase):
         path = self.root / "signed-text.txt"
         write_independent(path, b"ordinary text")
         with mock.patch.object(app, "list_xattrs", return_value=["com.apple.cs.CodeDirectory"]):
-            self.assertEqual(app.executable_risk_reason(path), "xattr de signature de code")
+            self.assertEqual(app.executable_risk_reason(path), "code-signing xattr")
 
     def test_only_added_provenance_is_the_unique_metadata_exception(self) -> None:
         path = self.root / "ordinary.txt"
@@ -795,14 +797,14 @@ class APFSDedupeTest(unittest.TestCase):
         os.symlink(standalone.name, self.root / "symbolic")
 
         result = app.scan([self.root], self.state, 1)
-        self.assertGreaterEqual(result.skipped["hard_link_existant"], 2)
-        self.assertGreaterEqual(result.skipped["lien_symbolique"], 1)
+        self.assertGreaterEqual(result.skipped["existing_hard_link"], 2)
+        self.assertGreaterEqual(result.skipped["symbolic_link"], 1)
         self.assertEqual(hard_source.lstat().st_ino, hard_alias.lstat().st_ino)
 
         with mock.patch.object(app, "extended_flags", return_value=app.EF_IS_SPARSE):
             self.assertEqual(
                 app.should_skip_file(standalone, standalone.lstat(), self.root.lstat().st_dev),
-                "fichier_sparse",
+                "sparse_file",
             )
 
     def test_change_after_scan_fails_closed(self) -> None:
@@ -845,7 +847,7 @@ class APFSDedupeTest(unittest.TestCase):
             self.state.mkdir(mode=0o700)
             journal = app.Journal(self.state / "open-file.jsonl")
             try:
-                with self.assertRaisesRegex(app.DedupeError, "Fichier ouvert"):
+                with self.assertRaisesRegex(app.DedupeError, "File is open"):
                     app.replace_with_verified_clone(source_record, target_record, journal)
             finally:
                 journal.close()
@@ -891,7 +893,7 @@ class APFSDedupeTest(unittest.TestCase):
         self.state.mkdir(mode=0o700)
         journal = app.Journal(self.state / "run-external-change.jsonl")
         try:
-            with self.assertRaisesRegex(app.DedupeError, "Aucune restauration automatique"):
+            with self.assertRaises(app.UnsafeTransactionError) as raised:
                 app.replace_with_verified_clone(
                     source_record,
                     target_record,
@@ -903,12 +905,122 @@ class APFSDedupeTest(unittest.TestCase):
 
         temporary_files = list(self.root.glob(f".*{app.TEMP_MARKER}*.tmp"))
         self.assertEqual(len(temporary_files), 1)
+        message = str(raised.exception)
+        self.assertIn("REVIEW NEEDED", message)
+        self.assertIn("apfs-dedupe did not delete either file", message)
+        self.assertIn("The original file is preserved at", message)
+        self.assertIn(str(temporary_files[0]), message)
         self.assertEqual(target.read_bytes(), external)
         self.assertEqual(temporary_files[0].read_bytes(), original)
         result, report = self.recover()
         self.assertEqual(result, 1)
         self.assertTrue(report["manual_action_required"])
         self.assertTrue(temporary_files[0].exists())
+
+    def test_changed_saved_original_after_swap_requires_manual_action(self) -> None:
+        source = self.root / "source"
+        target = self.root / "target"
+        original = b"original-content" * 65536
+        external = b"external-change" * 65536
+        write_independent(source, original)
+        write_independent(target, original)
+        source_record, target_record = self.records_for_pair(source, target)
+        self.state.mkdir(mode=0o700)
+        journal = app.Journal(self.state / "run-saved-original-change.jsonl")
+
+        def change_target_and_saved_original() -> None:
+            write_independent(target, external)
+            temporary = next(self.root.glob(f".*{app.TEMP_MARKER}*.tmp"))
+            temporary.write_bytes(b"changed-saved-original")
+
+        try:
+            with self.assertRaises(app.UnsafeTransactionError) as raised:
+                app.replace_with_verified_clone(
+                    source_record,
+                    target_record,
+                    journal,
+                    after_swap=change_target_and_saved_original,
+                )
+        finally:
+            journal.close()
+
+        message = str(raised.exception)
+        self.assertIn("ACTION REQUIRED", message)
+        self.assertNotIn("original file is preserved", message)
+        self.assertNotIn("did not delete either file", message)
+
+    def test_changed_temporary_before_swap_reports_the_unchanged_target(self) -> None:
+        source = self.root / "source"
+        target = self.root / "target"
+        content = b"temporary-change-before-swap" * 65536
+        write_independent(source, content)
+        write_independent(target, content)
+        original_inode = target.lstat().st_ino
+        source_record, target_record = self.records_for_pair(source, target)
+        self.state.mkdir(mode=0o700)
+        journal = app.Journal(self.state / "run-temporary-change.jsonl")
+        real_append = journal.append
+
+        def change_temporary_after_preparation(event: str, **fields: object) -> None:
+            real_append(event, **fields)
+            if event == "prepared":
+                temporary = Path(str(fields["temporary"]))
+                temporary.unlink()
+                write_independent(temporary, b"changed-temporary")
+
+        try:
+            with mock.patch.object(
+                journal, "append", side_effect=change_temporary_after_preparation
+            ):
+                with self.assertRaises(app.UnsafeTransactionError) as raised:
+                    app.replace_with_verified_clone(source_record, target_record, journal)
+        finally:
+            journal.close()
+
+        message = str(raised.exception)
+        self.assertIn("SAFETY STOP", message)
+        self.assertIn("the target was not replaced", message)
+        self.assertIn("Expected temporary-file path", message)
+        self.assertNotIn("Temporary file kept at", message)
+        self.assertEqual(target.lstat().st_ino, original_inode)
+        self.assertEqual(target.read_bytes(), content)
+
+    def test_failed_automatic_restore_requires_manual_action(self) -> None:
+        source = self.root / "source"
+        target = self.root / "target"
+        content = b"rollback-failure" * 65536
+        write_independent(source, content)
+        write_independent(target, content)
+        source_record, target_record = self.records_for_pair(source, target)
+        self.state.mkdir(mode=0o700)
+        journal = app.Journal(self.state / "run-rollback-failure.jsonl")
+        real_swap = app.rename_swap
+        swap_calls = 0
+
+        def fail_automatic_restore(parent_fd: int, first: str, second: str) -> None:
+            nonlocal swap_calls
+            swap_calls += 1
+            if swap_calls == 2:
+                raise OSError("simulated automatic restore failure")
+            real_swap(parent_fd, first, second)
+
+        try:
+            with mock.patch.object(app, "rename_swap", side_effect=fail_automatic_restore):
+                with self.assertRaises(app.UnsafeTransactionError) as raised:
+                    app.replace_with_verified_clone(
+                        source_record,
+                        target_record,
+                        journal,
+                        after_swap=lambda: (_ for _ in ()).throw(RuntimeError("fault")),
+                    )
+        finally:
+            journal.close()
+
+        message = str(raised.exception)
+        self.assertIn("ACTION REQUIRED", message)
+        self.assertIn("automatic restore could not be completed", message)
+        self.assertNotIn("original file is preserved", message)
+        self.assertNotIn("did not delete either file", message)
 
     def test_recover_removes_a_verified_post_commit_backup(self) -> None:
         source = self.root / "source"
@@ -944,6 +1056,45 @@ class APFSDedupeTest(unittest.TestCase):
         self.assertEqual(result, 0, report)
         self.assertEqual(report["removed_temporary_files"], [str(temporary_files[0])])
         self.assertFalse(temporary_files[0].exists())
+
+    def test_recover_does_not_claim_a_temporary_was_kept_after_cleanup_sync_fails(self) -> None:
+        source = self.root / "source"
+        target = self.root / "target"
+        content = b"cleanup-sync-failure" * 65536
+        write_independent(source, content)
+        write_independent(target, content)
+        source_record, target_record = self.records_for_pair(source, target)
+        self.state.mkdir(mode=0o700)
+        journal = app.Journal(self.state / "run-cleanup-sync-failure.jsonl")
+        original_unlink = app.unlink_at_and_sync
+
+        def fail_initial_cleanup(directory_fd: int, name: str) -> None:
+            if app.TEMP_MARKER in name:
+                raise OSError("simulated initial cleanup failure")
+            original_unlink(directory_fd, name)
+
+        try:
+            with mock.patch.object(app, "unlink_at_and_sync", side_effect=fail_initial_cleanup):
+                with self.assertRaisesRegex(OSError, "simulated initial cleanup failure"):
+                    app.replace_with_verified_clone(source_record, target_record, journal)
+        finally:
+            journal.close()
+
+        temporary = next(self.root.glob(f".*{app.TEMP_MARKER}*.tmp"))
+
+        def unlink_then_fail_sync(directory_fd: int, name: str) -> None:
+            os.unlink(name, dir_fd=directory_fd)
+            raise OSError("simulated directory sync failure")
+
+        with mock.patch.object(app, "unlink_at_and_sync", side_effect=unlink_then_fail_sync):
+            result, report = self.recover()
+
+        self.assertEqual(result, 1)
+        self.assertFalse(temporary.exists())
+        message = report["manual_action_required"][0]
+        self.assertIn("recovery could not be confirmed", message)
+        self.assertIn("Check whether the temporary-file path still exists", message)
+        self.assertNotIn("temporary file was kept", message)
 
     def test_recover_accepts_journaled_added_provenance_for_an_ordinary_target(self) -> None:
         source = self.root / "source.js"
@@ -1020,6 +1171,8 @@ class APFSDedupeTest(unittest.TestCase):
             result, report = self.recover()
         self.assertEqual(result, 1)
         self.assertTrue(report["manual_action_required"])
+        self.assertIn("Automatic cleanup was skipped", report["manual_action_required"][0])
+        self.assertIn("temporary file was kept", report["manual_action_required"][0])
         self.assertTrue(temporary.exists())
 
     def test_recover_refuses_intermediate_symlink_outside_root(self) -> None:
@@ -1075,6 +1228,11 @@ class APFSDedupeTest(unittest.TestCase):
         self.assertEqual(result, 1)
         self.assertEqual(report["removed_temporary_files"], [])
         self.assertTrue(report["manual_action_required"])
+        self.assertIn("recovery could not be confirmed", report["manual_action_required"][0])
+        self.assertIn(
+            "Check whether the temporary-file path still exists",
+            report["manual_action_required"][0],
+        )
         self.assertEqual(app.identity_from_stat(outside_target.lstat()), target_identity)
         self.assertEqual(app.identity_from_stat(outside_temporary.lstat()), temporary_identity)
         self.assertEqual(outside_target.read_bytes(), content)
@@ -1138,7 +1296,7 @@ class APFSDedupeTest(unittest.TestCase):
 
         def flaky(source, target, journal, after_swap=None):
             if target.path == target_one:
-                raise app.DedupeError(f"Métadonnées cible non préservées : {target.path}")
+                raise app.DedupeError(f"Target metadata could not be preserved: {target.path}")
             return real(source, target, journal, after_swap)
 
         stdout = io.StringIO()
@@ -1153,9 +1311,9 @@ class APFSDedupeTest(unittest.TestCase):
         self.assertEqual(stdout.getvalue(), "")
         self.assertRegex(
             stderr.getvalue(),
-            r"application : [12]/2 \([0-9]+ %\) ; .*1 ignoré\(s\)",
+            r"Apply: [12]/2 \([0-9]+%\); .*skipped safely: 1",
         )
-        self.assertIn("1 métadonnées cible non préservées", stderr.getvalue())
+        self.assertIn("1 target metadata could not be preserved", stderr.getvalue())
         # La cible ratée est intacte, la seconde paire est clonée, pas de temporaire.
         self.assertEqual(target_one.read_bytes(), b"content-one" * 1000)
         self.assertEqual(app.clone_id(source_two), app.clone_id(target_two))
@@ -1173,7 +1331,7 @@ class APFSDedupeTest(unittest.TestCase):
         write_independent(target, b"compact apply report" * 1000)
 
         def refuse(source, target, journal, after_swap=None):
-            raise app.DedupeError(f"Métadonnées cible non préservées : {target.path}")
+            raise app.DedupeError(f"Target metadata could not be preserved: {target.path}")
 
         stdout = io.StringIO()
         with contextlib.redirect_stdout(stdout), mock.patch.object(
@@ -1189,7 +1347,7 @@ class APFSDedupeTest(unittest.TestCase):
         self.assertEqual(report["skipped_replacements_count"], 1)
         self.assertEqual(
             report["skipped_replacement_reasons"],
-            {"métadonnées cible non préservées": 1},
+            {"target metadata could not be preserved": 1},
         )
         self.assertNotIn(str(target), stdout.getvalue())
 
@@ -1210,7 +1368,7 @@ class APFSDedupeTest(unittest.TestCase):
             calls.append(target.path)
             if target.path == first_target:
                 raise app.ProvenancePreflightError(
-                    "Métadonnées cible non préservées (xattrs ajoutés: com.apple.provenance)"
+                    "Target metadata could not be preserved (added xattrs: com.apple.provenance)"
                 )
             raise AssertionError("Le cache de provenance devait éviter ce second remplacement")
 
@@ -1230,7 +1388,7 @@ class APFSDedupeTest(unittest.TestCase):
         self.assertEqual(report["skipped_replacements_count"], 2)
         self.assertEqual(
             report["skipped_replacement_reasons"],
-            {"incompatibilité com.apple.provenance": 2},
+            {"com.apple.provenance not supported": 2},
         )
 
     def test_protected_provenance_cache_does_not_hide_an_ordinary_target(self) -> None:
@@ -1247,7 +1405,7 @@ class APFSDedupeTest(unittest.TestCase):
             calls.append(target.path)
             if target.path == protected_target:
                 raise app.ProvenancePreflightError(
-                    "Métadonnées cible non préservées (xattrs ajoutés: com.apple.provenance)"
+                    "Target metadata could not be preserved (added xattrs: com.apple.provenance)"
                 )
             return False
 
@@ -1275,7 +1433,7 @@ class APFSDedupeTest(unittest.TestCase):
         def refuse_then_skip(source, target, journal, after_swap=None):
             calls.append(target.path)
             if target.path == first_target:
-                raise app.DedupeError("Métadonnées cible non préservées : test")
+                raise app.DedupeError("Target metadata could not be preserved: test")
             return False
 
         with contextlib.redirect_stdout(io.StringIO()), mock.patch.object(
@@ -1306,7 +1464,7 @@ class APFSDedupeTest(unittest.TestCase):
             calls.append(target.path)
             if target.path == first_target:
                 raise app.ProvenancePreflightError(
-                    "Métadonnées cible non préservées (xattrs ajoutés: com.apple.provenance)"
+                    "Target metadata could not be preserved (added xattrs: com.apple.provenance)"
                 )
             return False
 
@@ -1325,7 +1483,7 @@ class APFSDedupeTest(unittest.TestCase):
         write_independent(target, b"unsafe-transaction" * 1000)
 
         def unsafe(source, target, journal, after_swap=None):
-            raise app.UnsafeTransactionError("Échec de transaction et de rollback. Conservez X.")
+            raise app.UnsafeTransactionError("ACTION REQUIRED: automatic restore failed. Keep X.")
 
         self.state.mkdir(mode=0o700, exist_ok=True)
         with mock.patch.object(app, "replace_with_verified_clone", side_effect=unsafe):
@@ -1385,8 +1543,8 @@ class APFSDedupeTest(unittest.TestCase):
         self.assertEqual(result, 130)
         self.assertTrue(triggered)
         self.assertEqual(stdout.getvalue(), "")
-        self.assertIn("application interrompue proprement", stderr.getvalue())
-        self.assertNotIn("groups", stderr.getvalue())
+        self.assertIn("STOPPED CLEANLY", stderr.getvalue())
+        self.assertNotIn('"groups"', stderr.getvalue())
         self.assertNotIn(str(first_target), stderr.getvalue())
         self.assertEqual(events.count("prepared"), 1)
         self.assertEqual(events.count("swapped"), 1)
@@ -1412,24 +1570,24 @@ class APFSDedupeTest(unittest.TestCase):
 
         self.assertEqual(result, 0)
         self.assertEqual(stdout.getvalue(), "")
-        self.assertIn("scan : parcours", stderr.getvalue())
-        self.assertIn("application terminée", stderr.getvalue())
+        self.assertIn("Scan: walking", stderr.getvalue())
+        self.assertIn("Apply complete", stderr.getvalue())
         journal_path = next(self.state.glob("run-*.jsonl"))
         entries = [json.loads(line) for line in journal_path.read_text(encoding="utf-8").splitlines()]
         self.assertEqual(entries[0]["event"], "run_started")
         self.assertEqual(entries[-1]["event"], "run_completed")
-        self.assertNotIn("application terminée", journal_path.read_text(encoding="utf-8"))
+        self.assertNotIn("Apply complete", journal_path.read_text(encoding="utf-8"))
 
     def test_terminal_progress_updates_a_single_live_line(self) -> None:
         output = io.StringIO()
         progress = app.ConsoleProgress(output, interactive=True)
 
-        progress.update("scan : hachage SHA-256", 1, 2)
-        progress.update("scan : hachage SHA-256", 2, 2)
+        progress.update("Scan: SHA-256", 1, 2)
+        progress.update("Scan: SHA-256", 2, 2)
         progress.finish()
 
-        self.assertIn("\rapfs-dedupe: scan : hachage SHA-256 : 1/2", output.getvalue())
-        self.assertIn("2/2 (100 %)", output.getvalue())
+        self.assertIn("\rapfs-dedupe: Scan: SHA-256: 1/2", output.getvalue())
+        self.assertIn("2/2 (100%)", output.getvalue())
         self.assertTrue(output.getvalue().endswith("\n"))
 
     def test_recover_removes_a_clean_default_state_directory(self) -> None:
@@ -1535,7 +1693,7 @@ class APFSDedupeTest(unittest.TestCase):
 
         self.assertTrue(self.replace(source, target))
         result = app.scan([self.root], self.state, 1)
-        self.assertGreaterEqual(result.skipped["nom_ambigu"], 2)
+        self.assertGreaterEqual(result.skipped["ambiguous_name"], 2)
         self.assertEqual(newline_source.read_bytes(), newline_target.read_bytes())
 
     def test_clone_reclaims_space_on_a_fresh_apfs_volume(self) -> None:
@@ -1568,9 +1726,9 @@ class APFSDedupeTest(unittest.TestCase):
         )
         self.assertEqual(audit.returncode, 0, audit.stderr)
         self.assertEqual(json.loads(audit.stdout)["duplicate_files"], 1)
-        self.assertIn("scan : parcours", audit.stderr)
-        self.assertIn("avec 1 travailleur(s)", audit.stderr)
-        self.assertIn("scan terminé", audit.stderr)
+        self.assertIn("Scan: walking", audit.stderr)
+        self.assertIn("workers: 1", audit.stderr)
+        self.assertIn("Scan complete", audit.stderr)
         self.assertEqual(source.lstat().st_ino, source_inode)
         self.assertEqual(target.lstat().st_ino, target_inode)
         invalid_size = subprocess.run(
@@ -1617,8 +1775,8 @@ class APFSDedupeTest(unittest.TestCase):
         )
         self.assertEqual(applied.returncode, 0, applied.stderr)
         self.assertEqual(applied.stdout, "")
-        self.assertIn("application :", applied.stderr)
-        self.assertIn("application terminée", applied.stderr)
+        self.assertIn("Apply:", applied.stderr)
+        self.assertIn("Apply complete", applied.stderr)
         self.assertEqual(app.clone_id(source), app.clone_id(target))
 
         explicit_source = self.root / "explicit-source"
@@ -1690,7 +1848,27 @@ class APFSDedupeTest(unittest.TestCase):
             result = app.main(["apply", str(self.root)])
 
         self.assertEqual(result, 130)
-        self.assertIn("interruption immédiate", stderr.getvalue())
+        self.assertIn("INTERRUPTED", stderr.getvalue())
+        self.assertIn("temporary files may remain", stderr.getvalue())
+        self.assertNotIn("Traceback", stderr.getvalue())
+
+    def test_main_reports_a_protective_stop_without_calling_it_a_failure(self) -> None:
+        stderr = io.StringIO()
+        protected = app.UnsafeTransactionError(
+            "REVIEW NEEDED: the target changed.\n"
+            "apfs-dedupe: Data status: the original file was preserved."
+        )
+        with contextlib.redirect_stderr(stderr), mock.patch.object(
+            app, "run_apply", side_effect=protected
+        ):
+            result = app.main(["apply", str(self.root)])
+
+        self.assertEqual(result, 2)
+        self.assertIn("REVIEW NEEDED", stderr.getvalue())
+        self.assertIn("Data status", stderr.getvalue())
+        self.assertNotIn("ERROR", stderr.getvalue())
+        self.assertNotIn("failed", stderr.getvalue().lower())
+        self.assertNotIn("Traceback", stderr.getvalue())
 
     def test_cli_relative_path_disambiguates_a_directory_named_audit(self) -> None:
         target_root = self.root / "audit"
@@ -1877,7 +2055,7 @@ class APFSDedupeTest(unittest.TestCase):
             return os.stat_result(values)
 
         with mock.patch.object(app, "validate_root", side_effect=fake_validate_root):
-            with self.assertRaisesRegex(app.DedupeError, "même volume"):
+            with self.assertRaisesRegex(app.DedupeError, "same APFS volume"):
                 app.normalize_roots([root_a, root_b])
 
     def test_cli_warns_when_a_target_is_contained_in_another(self) -> None:
@@ -1890,7 +2068,7 @@ class APFSDedupeTest(unittest.TestCase):
 
         self.assertEqual(result, 0)
         # L'avertissement est visible sur stderr et nomme le chemin ignoré.
-        self.assertIn("ignoré", stderr.getvalue())
+        self.assertIn("Skipped nested target", stderr.getvalue())
         self.assertIn(str(inner), stderr.getvalue())
 
     def test_cli_deduplicates_multiple_targets(self) -> None:

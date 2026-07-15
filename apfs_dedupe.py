@@ -32,7 +32,7 @@ from typing import Callable, Iterable, Iterator, Sequence, TextIO, TypeVar
 
 
 PROGRAM = "apfs-dedupe"
-VERSION = "0.2.0"
+VERSION = "1.0.1"
 CHUNK_SIZE = 1024 * 1024
 COPYFILE_METADATA = 0x0007
 RENAME_SWAP = 0x00000002
@@ -136,12 +136,12 @@ class ConsoleProgress:
         detail: str | None = None,
     ) -> None:
         if total is None:
-            message = f"{label} : {current} élément(s)"
+            message = f"{label}: {current} items"
         else:
             percentage = current * 100 // total if total else 100
-            message = f"{label} : {current}/{total} ({percentage} %)"
+            message = f"{label}: {current}/{total} ({percentage}%)"
         if detail:
-            message += f" ; {detail}"
+            message += f"; {detail}"
 
         if self.interactive:
             now = time.monotonic()
@@ -211,7 +211,7 @@ class MetadataMismatchError(DedupeError):
         self.expected = expected
         self.actual = actual
         super().__init__(
-            f"Métadonnées cible non préservées ({metadata_difference(expected, actual)}) : {path}"
+            f"Target metadata could not be preserved ({metadata_difference(expected, actual)}): {path}"
         )
 
 
@@ -251,7 +251,7 @@ class Timespec(ctypes.Structure):
 
 def require_macos() -> None:
     if sys.platform != "darwin":
-        raise DedupeError(f"{PROGRAM} exige macOS et APFS.")
+        raise DedupeError(f"{PROGRAM} requires macOS and an APFS volume.")
 
 
 LIBC = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True) if sys.platform == "darwin" else None
@@ -319,19 +319,19 @@ def identity_from_stat(file_stat: os.stat_result) -> FileIdentity:
 def lstat_regular(path: Path) -> os.stat_result:
     file_stat = path.lstat()
     if not stat.S_ISREG(file_stat.st_mode):
-        raise DedupeError(f"Pas un fichier régulier : {path}")
+        raise DedupeError(f"Not a regular file: {path}")
     return file_stat
 
 
 def validate_root(root: Path) -> os.stat_result:
     if has_ambiguous_path_component(root):
-        raise DedupeError(f"Le répertoire cible contient un nom ambigu : {root}")
+        raise DedupeError(f"The target folder contains an ambiguous path component: {root}")
     try:
         root_stat = root.lstat()
     except OSError as exc:
-        raise DedupeError(f"Répertoire cible inaccessible : {root}: {exc}") from exc
+        raise DedupeError(f"Cannot access target folder {root}: {exc}") from exc
     if not stat.S_ISDIR(root_stat.st_mode):
-        raise DedupeError(f"La cible doit être un répertoire réel : {root}")
+        raise DedupeError(f"The target must be a real folder: {root}")
     return root_stat
 
 
@@ -345,7 +345,7 @@ def normalize_roots(targets: Sequence[Path]) -> tuple[list[Path], list[Path]]:
     toutes sur le même ``st_dev`` (les clones APFS sont intra-volume).
     """
     if not targets:
-        raise DedupeError("Au moins un répertoire cible est requis.")
+        raise DedupeError("At least one target folder is required.")
     roots_abs: list[Path] = []
     seen: set[str] = set()
     for target in targets:
@@ -360,7 +360,7 @@ def normalize_roots(targets: Sequence[Path]) -> tuple[list[Path], list[Path]]:
         devices.add(root_stat.st_dev)
     if len(devices) > 1:
         raise DedupeError(
-            f"Les répertoires doivent être sur le même volume APFS : "
+            f"All target folders must be on the same APFS volume: "
             f"{', '.join(str(root) for root in roots_abs)}"
         )
     # Containment-union : tout chemin contenu dans un autre est ignoré.
@@ -397,7 +397,7 @@ def open_directory(path: Path) -> int:
     file_descriptor = os.open(path, directory_open_flags())
     if not stat.S_ISDIR(os.fstat(file_descriptor).st_mode):
         os.close(file_descriptor)
-        raise DedupeError(f"Pas un répertoire réel : {path}")
+        raise DedupeError(f"Not a real folder: {path}")
     return file_descriptor
 
 
@@ -406,7 +406,7 @@ def open_regular_at(directory_fd: int, name: str) -> int:
     file_descriptor = os.open(name, flags, dir_fd=directory_fd)
     if not stat.S_ISREG(os.fstat(file_descriptor).st_mode):
         os.close(file_descriptor)
-        raise DedupeError(f"Pas un fichier régulier : {name}")
+        raise DedupeError(f"Not a regular file: {name}")
     return file_descriptor
 
 
@@ -416,10 +416,10 @@ def file_descriptor_path(file_descriptor: int) -> Path:
         buffer = bytearray(F_GETPATH_BUFFER_SIZE)
         result = fcntl.fcntl(file_descriptor, F_GETPATH, buffer)
     except OSError as exc:
-        raise DedupeError(f"Impossible d'ancrer le descripteur {file_descriptor} : {exc}") from exc
+        raise DedupeError(f"Cannot resolve open file descriptor {file_descriptor}: {exc}") from exc
     encoded = bytes(result).split(b"\0", 1)[0]
     if not encoded:
-        raise DedupeError(f"Chemin vide pour le descripteur {file_descriptor}")
+        raise DedupeError(f"Empty path for open file descriptor {file_descriptor}")
     return Path(os.fsdecode(encoded))
 
 
@@ -457,7 +457,7 @@ def stable_digest_fd(file_descriptor: int, display_path: Path) -> tuple[str, Fil
     """Hache un fichier déjà ouvert sans dépendre de son chemin."""
     before = os.fstat(file_descriptor)
     if not stat.S_ISREG(before.st_mode):
-        raise DedupeError(f"Pas un fichier régulier : {display_path}")
+        raise DedupeError(f"Not a regular file: {display_path}")
     hasher = hashlib.sha256()
     offset = 0
     while True:
@@ -470,7 +470,7 @@ def stable_digest_fd(file_descriptor: int, display_path: Path) -> tuple[str, Fil
     before_identity = identity_from_stat(before)
     after_identity = identity_from_stat(after)
     if before_identity != after_identity:
-        raise DedupeError(f"Fichier modifié pendant sa lecture : {display_path}")
+        raise DedupeError(f"File changed while it was being read: {display_path}")
     return hasher.hexdigest(), before_identity
 
 
@@ -630,7 +630,7 @@ def extended_attribute(
     require_macos()
     assert LIBC is not None
     if (path is None) == (file_descriptor is None):
-        raise ValueError("Choisir exactement un chemin ou un descripteur")
+        raise ValueError("Choose exactly one path or file descriptor")
     attributes = AttrList(ATTR_BIT_MAP_COUNT, 0, 0, 0, 0, 0, requested_attribute)
     buffer = ctypes.create_string_buffer(16)
     if path is not None:
@@ -655,7 +655,7 @@ def extended_attribute(
     returned_length = struct.unpack_from("I", buffer.raw, 0)[0]
     if returned_length < 12:
         location = str(path) if path is not None else f"fd {file_descriptor}"
-        raise DedupeError(f"Réponse getattrlist tronquée pour {location}")
+        raise DedupeError(f"Incomplete getattrlist response for {location}")
     return struct.unpack_from("Q", buffer.raw, 4)[0]
 
 
@@ -693,7 +693,7 @@ def acl_and_flags_listing(path: Path) -> str:
         check=False,
     )
     if result.returncode:
-        raise DedupeError(f"Impossible de lire ACL/flags de {path}: {result.stderr.strip()}")
+        raise DedupeError(f"Cannot read ACL or flags for {path}: {result.stderr.strip()}")
     # La première ligne contient le chemin, différent pour le temporaire et la
     # cible. Les ACL proprement dites occupent les lignes suivantes ; les autres
     # métadonnées de la première ligne sont comparées nativement ci-dessous.
@@ -733,18 +733,18 @@ def restore_file_times(path: Path, expected: MetadataSnapshot) -> None:
     try:
         os.utime(path, ns=(expected.atime_ns, expected.mtime_ns), follow_symlinks=False)
     except OSError as exc:
-        raise DedupeError(f"Impossible de restaurer les dates de {path} : {exc}") from exc
+        raise DedupeError(f"Cannot restore timestamps for {path}: {exc}") from exc
 
 
 def metadata_snapshot_fd(file_descriptor: int, path: Path) -> MetadataSnapshot:
     """Capture les métadonnées seulement si le chemin désigne encore le FD."""
     if not file_descriptor_matches_path(file_descriptor, path):
-        raise DedupeError(f"Chemin dissocié du fichier ouvert : {path}")
+        raise DedupeError(f"Path no longer points to the open file: {path}")
     before = identity_from_stat(os.fstat(file_descriptor))
     snapshot = metadata_snapshot(path)
     after = identity_from_stat(os.fstat(file_descriptor))
     if before != after or not file_descriptor_matches_path(file_descriptor, path):
-        raise DedupeError(f"Fichier déplacé pendant la lecture des métadonnées : {path}")
+        raise DedupeError(f"File changed while metadata was being read: {path}")
     return snapshot
 
 
@@ -759,7 +759,7 @@ def restore_file_times_fd(
     try:
         os.utime(file_descriptor, ns=(expected.atime_ns, expected.mtime_ns))
     except OSError as exc:
-        raise DedupeError(f"Impossible de restaurer les dates de {display_path} : {exc}") from exc
+        raise DedupeError(f"Cannot restore timestamps for {display_path}: {exc}") from exc
 
 
 def metadata_difference(expected: MetadataSnapshot, actual: MetadataSnapshot) -> str:
@@ -774,14 +774,14 @@ def metadata_difference(expected: MetadataSnapshot, actual: MetadataSnapshot) ->
         added = sorted(actual_names - expected_names)
         missing = sorted(expected_names - actual_names)
         if added:
-            differences.append(f"xattrs ajoutés: {', '.join(added)}")
+            differences.append(f"added xattrs: {', '.join(added)}")
         if missing:
-            differences.append(f"xattrs absents: {', '.join(missing)}")
+            differences.append(f"missing xattrs: {', '.join(missing)}")
         if not added and not missing:
-            differences.append("contenu des xattrs")
+            differences.append("xattr contents")
     if expected.acl_and_flags_listing != actual.acl_and_flags_listing:
         differences.append("ACL")
-    return ", ".join(differences) or "inconnue"
+    return ", ".join(differences) or "unknown"
 
 
 def has_only_added_provenance_xattr(
@@ -862,31 +862,31 @@ def executable_risk_reason(path: Path) -> str | None:
     uniquement à refuser l'exception très étroite sur com.apple.provenance.
     """
     if any(component.casefold().endswith(tuple(CODE_BUNDLE_SUFFIXES)) for component in path.parts):
-        return "contenu d'un bundle de code"
+        return "inside a code bundle"
     if is_native_library_name(path.name):
-        return "nom de bibliothèque ou d'objet natif"
+        return "native library or object name"
     try:
         file_stat = lstat_regular(path)
         if file_stat.st_mode & 0o111:
-            return "bit exécutable"
+            return "executable bit"
         xattrs = list_xattrs(path)
     except (DedupeError, OSError):
-        return "classification du fichier impossible"
+        return "file type could not be checked"
     if any(name.startswith(CODE_SIGNING_XATTR_PREFIX) for name in xattrs):
-        return "xattr de signature de code"
+        return "code-signing xattr"
     header = stable_header(path)
     if header is None:
-        return "classification du fichier impossible"
+        return "file type could not be checked"
     if header.startswith(b"#!"):
         return "shebang"
     if header[:4] in MACHO_MAGICS:
-        return "en-tête Mach-O"
+        return "Mach-O header"
     if header.startswith(b"\x7fELF"):
-        return "en-tête ELF"
+        return "ELF header"
     if header.startswith(b"MZ"):
-        return "en-tête DOS/PE"
+        return "DOS/PE header"
     if header.startswith(b"!<arch>\n"):
-        return "archive de bibliothèque native"
+        return "native library archive"
     return None
 
 
@@ -900,40 +900,40 @@ def executable_risk_reason_fd(file_descriptor: int, display_path: Path) -> str |
             for path in paths
             for component in path.parts
         ):
-            return "contenu d'un bundle de code"
+            return "inside a code bundle"
         if any(is_native_library_name(path.name) for path in paths):
-            return "nom de bibliothèque ou d'objet natif"
+            return "native library or object name"
         before = identity_from_stat(os.fstat(file_descriptor))
         if before.nlink != 1:
-            return "nombre de liens non sûr"
+            return "unsafe link count"
         file_stat = os.fstat(file_descriptor)
         if file_stat.st_mode & 0o111:
-            return "bit exécutable"
+            return "executable bit"
         if not file_descriptor_matches_path(file_descriptor, current_path):
-            return "classification du fichier impossible"
+            return "file type could not be checked"
         xattrs = list_xattrs(current_path)
         if (
             identity_from_stat(os.fstat(file_descriptor)) != before
             or not file_descriptor_matches_path(file_descriptor, current_path)
         ):
-            return "classification du fichier impossible"
+            return "file type could not be checked"
         if any(name.startswith(CODE_SIGNING_XATTR_PREFIX) for name in xattrs):
-            return "xattr de signature de code"
+            return "code-signing xattr"
         header = os.pread(file_descriptor, EXECUTABLE_HEADER_SIZE, 0)
         if identity_from_stat(os.fstat(file_descriptor)) != before:
-            return "classification du fichier impossible"
+            return "file type could not be checked"
     except (DedupeError, OSError):
-        return "classification du fichier impossible"
+        return "file type could not be checked"
     if header.startswith(b"#!"):
         return "shebang"
     if header[:4] in MACHO_MAGICS:
-        return "en-tête Mach-O"
+        return "Mach-O header"
     if header.startswith(b"\x7fELF"):
-        return "en-tête ELF"
+        return "ELF header"
     if header.startswith(b"MZ"):
-        return "en-tête DOS/PE"
+        return "DOS/PE header"
     if header.startswith(b"!<arch>\n"):
-        return "archive de bibliothèque native"
+        return "native library archive"
     return None
 
 
@@ -968,7 +968,7 @@ def assert_metadata_matches_or_added_provenance(
     """
     if not path_matches_identity(source.path, source.identity):
         raise DedupeError(
-            f"Source modifiée avant l'autorisation de com.apple.provenance : {source.path}"
+            f"Source changed before com.apple.provenance could be accepted: {source.path}"
         )
     actual = metadata_snapshot(path)
     if actual == expected:
@@ -979,7 +979,7 @@ def assert_metadata_matches_or_added_provenance(
     if reason is not None:
         mismatch = MetadataMismatchError(path, expected, actual)
         raise ProvenancePreflightError(
-            f"{mismatch}; exception com.apple.provenance refusée ({reason})"
+            f"{mismatch}; com.apple.provenance cannot be accepted ({reason})"
         ) from mismatch
     return True
 
@@ -999,7 +999,7 @@ def assert_metadata_matches_or_added_provenance_fd(
         or not file_descriptor_matches_path(source_fd, source.path)
     ):
         raise DedupeError(
-            f"Source modifiée avant l'autorisation de com.apple.provenance : {source.path}"
+            f"Source changed before com.apple.provenance could be accepted: {source.path}"
         )
     actual = metadata_snapshot_fd(file_descriptor, path)
     if actual == expected:
@@ -1014,7 +1014,7 @@ def assert_metadata_matches_or_added_provenance_fd(
     if reason is not None:
         mismatch = MetadataMismatchError(path, expected, actual)
         raise ProvenancePreflightError(
-            f"{mismatch}; exception com.apple.provenance refusée ({reason})"
+            f"{mismatch}; com.apple.provenance cannot be accepted ({reason})"
         ) from mismatch
     return True
 
@@ -1082,22 +1082,22 @@ def has_ambiguous_path_component(path: Path) -> bool:
 
 def should_skip_file(path: Path, file_stat: os.stat_result, root_device: int) -> str | None:
     if has_ambiguous_path_component(path):
-        return "nom_ambigu"
+        return "ambiguous_name"
     if file_stat.st_dev != root_device:
-        return "autre_système_de_fichiers"
+        return "other_filesystem"
     if not stat.S_ISREG(file_stat.st_mode):
-        return "fichier_non_régulier"
+        return "non_regular_file"
     if file_stat.st_nlink != 1:
-        return "hard_link_existant"
+        return "existing_hard_link"
     if getattr(file_stat, "st_flags", 0) & SF_DATALESS:
-        return "fichier_non_local"
+        return "non_local_file"
     try:
         if is_sparse(path, file_stat):
-            return "fichier_sparse"
+            return "sparse_file"
         if has_compressed_data(path):
-            return "fichier_apfs_compressé"
+            return "compressed_apfs_file"
     except OSError as exc:
-        return f"métadonnées_inaccessibles:{exc.errno}"
+        return f"metadata_unavailable:{exc.errno}"
     return None
 
 
@@ -1136,43 +1136,43 @@ def walk_candidates(
     examined_entries = 0
     if progress is not None:
         if len(roots) == 1:
-            progress.phase(f"scan : parcours de {roots[0]}")
+            progress.phase(f"Scan: walking {roots[0]}")
         else:
-            progress.phase(f"scan : parcours de {len(roots)} racine(s)")
+            progress.phase(f"Scan: walking {len(roots)} roots")
     pending = list(roots)
     while pending:
         directory = pending.pop()
         try:
             entries = list(os.scandir(directory))
         except OSError as exc:
-            errors.append(f"Lecture impossible {directory}: {exc}")
+            errors.append(f"Cannot read {directory}: {exc}")
             continue
         for entry in entries:
             examined_entries += 1
             if progress is not None:
                 progress.update(
-                    "scan : parcours",
+                    "Scan: walking",
                     examined_entries,
-                    detail=f"{eligible_files} fichier(s) admissible(s)",
+                    detail=f"{eligible_files} eligible files",
                 )
             path = Path(entry.path)
             if state_directory is not None and is_within(path, state_directory):
-                skipped["répertoire_d'état"] += 1
+                skipped["state_directory"] += 1
                 continue
             if has_ambiguous_path_component(path):
-                skipped["nom_ambigu"] += 1
+                skipped["ambiguous_name"] += 1
                 continue
             try:
                 file_stat = entry.stat(follow_symlinks=False)
             except OSError as exc:
-                errors.append(f"Stat impossible {path}: {exc}")
+                errors.append(f"Cannot inspect {path}: {exc}")
                 continue
             if stat.S_ISLNK(file_stat.st_mode):
-                skipped["lien_symbolique"] += 1
+                skipped["symbolic_link"] += 1
                 continue
             if stat.S_ISDIR(file_stat.st_mode):
                 if file_stat.st_dev != root_device:
-                    skipped["point_de_montage"] += 1
+                    skipped["mount_point"] += 1
                 else:
                     pending.append(path)
                 continue
@@ -1181,7 +1181,7 @@ def walk_candidates(
                 skipped[reason] += 1
                 continue
             if file_stat.st_size < minimum_size:
-                skipped["sous_taille_minimale"] += 1
+                skipped["below_minimum_size"] += 1
                 continue
             eligible_files += 1
             sizes[file_stat.st_size].append(path)
@@ -1197,7 +1197,7 @@ def scan(
     workers: int = DEFAULT_SCAN_WORKERS,
 ) -> ScanResult:
     if not 1 <= workers <= MAX_SCAN_WORKERS:
-        raise DedupeError(f"--workers doit être compris entre 1 et {MAX_SCAN_WORKERS}")
+        raise DedupeError(f"--workers must be between 1 and {MAX_SCAN_WORKERS}")
     roots = [Path(root).absolute() for root in roots]
     sizes, skipped, errors, eligible_files = walk_candidates(
         roots, state_directory, minimum_size, progress
@@ -1207,7 +1207,7 @@ def scan(
     hashed_files = 0
     if progress is not None:
         progress.phase(
-            f"scan : {eligible_files} fichier(s) admissible(s), hachage SHA-256 de {files_to_hash} fichier(s) avec {workers} travailleur(s)"
+            f"Scan: eligible files: {eligible_files}; SHA-256 files to hash: {files_to_hash}; workers: {workers}"
         )
     hash_tasks = (
         (size, path)
@@ -1219,18 +1219,18 @@ def scan(
         hash_tasks, digest_scan_file, workers
     ):
         if error is not None:
-            skipped["instable_ou_inaccessible"] += 1
+            skipped["unstable_or_inaccessible"] += 1
             errors.append(error)
         else:
             assert digest is not None
             assert identity is not None
             if identity.size != size:
-                skipped["modifié_pendant_scan"] += 1
+                skipped["changed_during_scan"] += 1
             else:
                 groups[(size, digest)].append(FileRecord(path, identity, digest))
         hashed_files += 1
         if progress is not None:
-            progress.update("scan : hachage SHA-256", hashed_files, files_to_hash)
+            progress.update("Scan: SHA-256", hashed_files, files_to_hash)
 
     candidate_groups = [records for records in groups.values() if len(records) > 1]
     verified_groups = [[records[0]] for records in candidate_groups]
@@ -1238,7 +1238,7 @@ def scan(
     compared_pairs = 0
     if progress is not None:
         progress.phase(
-            f"scan : comparaison complète de {pairs_to_compare} paire(s) avec {workers} travailleur(s)"
+            f"Scan: byte-for-byte pairs to compare: {pairs_to_compare}; workers: {workers}"
         )
     comparison_tasks = (
         (group_index, records[0], target)
@@ -1249,33 +1249,33 @@ def scan(
         comparison_tasks, compare_scan_files, workers
     ):
         if error is not None:
-            skipped["instable_ou_inaccessible"] += 1
+            skipped["unstable_or_inaccessible"] += 1
             errors.append(error)
         elif equal:
             verified_groups[group_index].append(target)
         else:
-            skipped["collision_hash_ou_modification"] += 1
+            skipped["hash_collision_or_change"] += 1
         compared_pairs += 1
         if progress is not None:
-            progress.update("scan : comparaison complète", compared_pairs, pairs_to_compare)
+            progress.update("Scan: full comparison", compared_pairs, pairs_to_compare)
     verified_groups = [records for records in verified_groups if len(records) > 1]
     root_device = roots[0].lstat().st_dev
     result = ScanResult(roots, root_device, verified_groups, skipped, errors, eligible_files)
     if progress is not None:
         duplicate_files = sum(len(group) - 1 for group in result.groups)
         progress.phase(
-            f"scan terminé : {len(result.groups)} groupe(s) et {duplicate_files} copie(s) à dédupliquer"
+            f"Scan complete: duplicate groups: {len(result.groups)}; files to deduplicate: {duplicate_files}"
         )
     return result
 
 
 def run_lsof(*paths: Path) -> set[int]:
     if not paths:
-        raise ValueError("Au moins un chemin est requis pour lsof")
+        raise ValueError("At least one path is required for lsof")
     requested_paths = ", ".join(str(path) for path in paths)
     lsof = shutil.which("lsof") or "/usr/sbin/lsof"
     if not Path(lsof).exists():
-        raise DedupeError("lsof est requis en mode apply afin de refuser les fichiers ouverts.")
+        raise DedupeError("lsof is required in apply mode so open files can be skipped safely.")
     result = subprocess.run(
         [lsof, "-Fp", "--", *(str(path) for path in paths)],
         text=True,
@@ -1285,7 +1285,7 @@ def run_lsof(*paths: Path) -> set[int]:
         timeout=20,
     )
     if result.returncode not in {0, 1}:
-        raise DedupeError(f"lsof a échoué pour {requested_paths}: {result.stderr.strip()}")
+        raise DedupeError(f"lsof failed for {requested_paths}: {result.stderr.strip()}")
     pids = {int(line[1:]) for line in result.stdout.splitlines() if line.startswith("p")}
     return pids - {os.getpid()}
 
@@ -1295,7 +1295,7 @@ def assert_quiescent(*paths: Path) -> None:
     if pids:
         formatted = ", ".join(str(pid) for pid in sorted(pids))
         requested_paths = ", ".join(str(path) for path in paths)
-        raise DedupeError(f"Fichier ouvert par les PID {formatted}, opération refusée : {requested_paths}")
+        raise DedupeError(f"File is open by PID(s) {formatted}; skipped safely: {requested_paths}")
 
 
 def current_record_matches(record: FileRecord) -> bool:
@@ -1323,14 +1323,14 @@ def verify_full_clone(source_fd: int, temporary: Path) -> int:
         or source_clone_id == 0
         or source_clone_id != temporary_clone_id
     ):
-        raise DedupeError(f"Le résultat n'est pas un clone APFS traçable : {temporary}")
+        raise DedupeError(f"The result is not a verifiable APFS clone: {temporary}")
     source_flags = extended_flags_fd(source_fd)
     temporary_flags = extended_flags(temporary)
     if not (
         source_flags & EF_SHARES_ALL_BLOCKS
         and temporary_flags & EF_SHARES_ALL_BLOCKS
     ):
-        raise DedupeError(f"Le résultat ne partage pas tous ses blocs APFS : {temporary}")
+        raise DedupeError(f"The result does not share all APFS blocks: {temporary}")
     return source_clone_id
 
 
@@ -1342,14 +1342,14 @@ def verify_full_clone_fds(source_fd: int, temporary_fd: int, temporary: Path) ->
         or source_clone_id == 0
         or source_clone_id != temporary_clone_id
     ):
-        raise DedupeError(f"Le résultat n'est pas un clone APFS traçable : {temporary}")
+        raise DedupeError(f"The result is not a verifiable APFS clone: {temporary}")
     source_flags = extended_flags_fd(source_fd)
     temporary_flags = extended_flags_fd(temporary_fd)
     if not (
         source_flags & EF_SHARES_ALL_BLOCKS
         and temporary_flags & EF_SHARES_ALL_BLOCKS
     ):
-        raise DedupeError(f"Le résultat ne partage pas tous ses blocs APFS : {temporary}")
+        raise DedupeError(f"The result does not share all APFS blocks: {temporary}")
     return source_clone_id
 
 
@@ -1371,7 +1371,7 @@ def copy_target_metadata_fds(
         not file_descriptor_matches_path(target_fd, target)
         or not file_descriptor_matches_path(temporary_fd, temporary)
     ):
-        raise DedupeError("Chemin dissocié avant la copie des métadonnées")
+        raise DedupeError("A path changed before metadata could be copied")
     target_before = identity_from_stat(os.fstat(target_fd))
     copy_target_metadata(target, temporary)
     if (
@@ -1379,7 +1379,7 @@ def copy_target_metadata_fds(
         or not file_descriptor_matches_path(target_fd, target)
         or not file_descriptor_matches_path(temporary_fd, temporary)
     ):
-        raise DedupeError("Fichier déplacé pendant la copie des métadonnées")
+        raise DedupeError("A file changed while metadata was being copied")
 
 
 def set_birthtime(path: Path, timestamp_ns: int) -> None:
@@ -1401,10 +1401,10 @@ def set_birthtime_fd(
     timestamp_ns: int,
 ) -> None:
     if not file_descriptor_matches_path(file_descriptor, path):
-        raise DedupeError(f"Chemin dissocié avant la restauration de la date : {path}")
+        raise DedupeError(f"Path changed before the creation date could be restored: {path}")
     set_birthtime(path, timestamp_ns)
     if not file_descriptor_matches_path(file_descriptor, path):
-        raise DedupeError(f"Fichier déplacé pendant la restauration de la date : {path}")
+        raise DedupeError(f"File changed while the creation date was being restored: {path}")
 
 
 def rename_swap(parent_fd: int, left_name: str, right_name: str) -> None:
@@ -1425,7 +1425,7 @@ def fsync_directory(directory_fd: int) -> None:
     try:
         os.fsync(directory_fd)
     except OSError as exc:
-        raise DedupeError(f"Impossible de synchroniser le répertoire de la transaction : {exc}") from exc
+        raise DedupeError(f"Cannot sync the transaction folder: {exc}") from exc
 
 
 def path_matches_identity(path: Path, expected: FileIdentity) -> bool:
@@ -1443,9 +1443,9 @@ def assert_parent_stable(
     try:
         current_path = file_descriptor_path(parent_fd)
     except DedupeError as exc:
-        raise DedupeError(f"Répertoire parent impossible à vérifier : {parent}") from exc
+        raise DedupeError(f"Cannot verify parent folder: {parent}") from exc
     if not directory_matches_path(parent_fd, parent) or current_path != initial_path:
-        raise DedupeError(f"Répertoire parent déplacé ou remplacé : {parent}")
+        raise DedupeError(f"Parent folder changed or moved: {parent}")
 
 
 def unlink_at_and_sync(directory_fd: int, name: str) -> None:
@@ -1458,7 +1458,7 @@ def open_relative_directory(root_fd: int, components: tuple[str, ...]) -> int:
     try:
         for component in components:
             if component in {"", ".", ".."}:
-                raise DedupeError("Composant de récupération ambigu")
+                raise DedupeError("Ambiguous recovery path component")
             next_fd = os.open(component, directory_open_flags(), dir_fd=current_fd)
             os.close(current_fd)
             current_fd = next_fd
@@ -1475,11 +1475,11 @@ def assert_recovery_parent_contained(
     parent_fd: int,
 ) -> None:
     if not directory_matches_path(root_fd, root):
-        raise DedupeError(f"Racine de récupération déplacée ou remplacée : {root}")
+        raise DedupeError(f"Recovery root changed or moved: {root}")
     current_root = file_descriptor_path(root_fd)
     current_parent = file_descriptor_path(parent_fd)
     if current_root != root_initial_path or not is_within(current_parent, current_root):
-        raise DedupeError("Répertoire de récupération sorti de la racine autorisée")
+        raise DedupeError("Recovery folder is outside the allowed root")
 
 
 class Journal:
@@ -1500,25 +1500,25 @@ class Journal:
 def validated_state_directory(roots: Sequence[Path], requested: Path | None, create: bool) -> Path:
     state_directory = (requested or roots[0] / DEFAULT_STATE_DIRECTORY).absolute()
     if has_ambiguous_path_component(state_directory):
-        raise DedupeError(f"Le répertoire d'état contient un nom ambigu : {state_directory}")
+        raise DedupeError(f"The state folder contains an ambiguous path component: {state_directory}")
     for root in roots:
         if is_within(root, state_directory):
             raise DedupeError(
-                f"Le répertoire d'état ne peut pas être une cible ni l'un de ses parents : {state_directory}"
+                f"The state folder cannot be a target or a parent of a target: {state_directory}"
             )
     if create:
         state_directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     try:
         directory_stat = state_directory.lstat()
     except OSError as exc:
-        raise DedupeError(f"Répertoire d'état inaccessible : {state_directory}: {exc}") from exc
+        raise DedupeError(f"Cannot access state folder {state_directory}: {exc}") from exc
     if stat.S_ISLNK(directory_stat.st_mode) or not stat.S_ISDIR(directory_stat.st_mode):
-        raise DedupeError(f"Le répertoire d'état doit être un répertoire réel : {state_directory}")
+        raise DedupeError(f"The state path must be a real folder: {state_directory}")
     mode = stat.S_IMODE(directory_stat.st_mode)
     if mode & 0o077:
-        raise DedupeError(f"Le répertoire d'état doit être privé (0700) : {state_directory}")
+        raise DedupeError(f"The state folder must be private (0700): {state_directory}")
     if directory_stat.st_uid != os.geteuid():
-        raise DedupeError(f"Le répertoire d'état doit appartenir à l'utilisateur courant : {state_directory}")
+        raise DedupeError(f"The state folder must belong to the current user: {state_directory}")
     return state_directory
 
 
@@ -1591,9 +1591,9 @@ def replace_with_verified_clone(
     if already_cloned(source.path, target.path):
         return False
     if not current_record_matches(source):
-        raise DedupeError(f"Source modifiée depuis le scan : {source.path}")
+        raise DedupeError(f"Source changed since the scan: {source.path}")
     if not current_record_matches(target):
-        raise DedupeError(f"Cible modifiée depuis le scan : {target.path}")
+        raise DedupeError(f"Target changed since the scan: {target.path}")
     parent = target.path.parent
     temporary_name = f".tmp{TEMP_MARKER}{uuid.uuid4().hex}.tmp"
     temporary = parent / temporary_name
@@ -1604,32 +1604,33 @@ def replace_with_verified_clone(
     swapped = False
     committed = False
     swapped_target_identity: FileIdentity | None = None
+    saved_original_identity: FileIdentity | None = None
     try:
         parent_fd = open_directory(parent)
         parent_initial_path = file_descriptor_path(parent_fd)
         if not directory_matches_path(parent_fd, parent):
-            raise DedupeError(f"Répertoire parent remplacé avant la transaction : {parent}")
+            raise DedupeError(f"Parent folder changed before replacement: {parent}")
         source_fd = nofollow_open(source.path)
         target_fd = open_regular_at(parent_fd, target.path.name)
         source_before = identity_from_stat(os.fstat(source_fd))
         if source_before != source.identity:
-            raise DedupeError(f"Source modifiée avant clonage : {source.path}")
+            raise DedupeError(f"Source changed before cloning: {source.path}")
         if (
             identity_from_stat(os.fstat(target_fd)) != target.identity
             or not file_descriptor_matches_path(target_fd, target.path)
         ):
-            raise DedupeError(f"Cible modifiée avant clonage : {target.path}")
+            raise DedupeError(f"Target changed before cloning: {target.path}")
         target_metadata = metadata_snapshot_fd(target_fd, target.path)
         try:
             os.stat(temporary_name, dir_fd=parent_fd, follow_symlinks=False)
         except FileNotFoundError:
             pass
         else:
-            raise DedupeError(f"Collision de nom temporaire, opération refusée : {temporary}")
+            raise DedupeError(f"Temporary name already exists; skipped safely: {temporary}")
         native_clone_from_fd(source_fd, parent_fd, temporary_name)
         temporary_fd = open_regular_at(parent_fd, temporary_name)
         if identity_from_stat(os.fstat(source_fd)) != source_before:
-            raise DedupeError(f"Source modifiée pendant le clonage : {source.path}")
+            raise DedupeError(f"Source changed while cloning: {source.path}")
         source_clone_id = verify_full_clone_fds(source_fd, temporary_fd, temporary)
         copy_target_metadata_fds(target_fd, target.path, temporary_fd, temporary)
         set_birthtime_fd(temporary_fd, temporary, target_metadata.birthtime_ns)
@@ -1650,7 +1651,7 @@ def replace_with_verified_clone(
             not file_descriptor_matches_path(source_fd, source.path)
             or not file_descriptor_matches_path(target_fd, target.path)
         ):
-            raise DedupeError("Source ou cible déplacée avant lsof")
+            raise DedupeError("Source or target changed before the open-file check")
         # Un seul lsof suffit pour refuser si la source ou la cible est ouverte.
         # Les deux chemins sont passés ensemble pour éviter un second parcours
         # complet de la table des fichiers ouverts.
@@ -1661,10 +1662,10 @@ def replace_with_verified_clone(
             or not file_descriptor_matches_path(source_fd, source.path)
             or not file_descriptor_matches_path(target_fd, target.path)
         ):
-            raise DedupeError("Source ou cible déplacée après lsof")
+            raise DedupeError("Source or target changed after the open-file check")
         temporary_digest, temporary_identity = stable_digest_fd(temporary_fd, temporary)
         if temporary_digest != target.digest or temporary_identity.size != target.identity.size:
-            raise DedupeError(f"Clone de contenu invalide : {temporary}")
+            raise DedupeError(f"Temporary clone content could not be verified: {temporary}")
         restore_file_times_fd(temporary_fd, target_metadata, temporary)
         provenance_tolerated = assert_metadata_matches_or_added_provenance_fd(
             temporary_fd,
@@ -1677,19 +1678,19 @@ def replace_with_verified_clone(
         )
         target_digest, target_identity = stable_digest_fd(target_fd, target.path)
         if target_digest != target.digest or target_identity != target.identity:
-            raise DedupeError(f"Cible modifiée avant la bascule : {target.path}")
+            raise DedupeError(f"Target changed before the atomic swap: {target.path}")
         restore_file_times_fd(target_fd, target_metadata, target.path)
         assert_metadata_matches_fd(target_fd, target.path, target_metadata)
         assert_parent_stable(parent_fd, parent, parent_initial_path)
         if not named_file_matches_descriptor(parent_fd, target.path.name, target_fd):
-            raise DedupeError(f"Cible déplacée avant la bascule : {target.path}")
+            raise DedupeError(f"Target moved before the atomic swap: {target.path}")
         assert_quiescent(target.path)
         assert_parent_stable(parent_fd, parent, parent_initial_path)
         if (
             not named_file_matches_descriptor(parent_fd, target.path.name, target_fd)
             or not named_file_matches_descriptor(parent_fd, temporary_name, temporary_fd)
         ):
-            raise DedupeError("Cible ou temporaire déplacé avant la préparation")
+            raise DedupeError("Target or temporary file changed before preparation")
         journal.append(
             "prepared",
             source=str(source.path),
@@ -1704,7 +1705,7 @@ def replace_with_verified_clone(
             not named_file_matches_descriptor(parent_fd, target.path.name, target_fd)
             or not named_file_matches_descriptor(parent_fd, temporary_name, temporary_fd)
         ):
-            raise DedupeError("Cible ou temporaire déplacé avant l'échange")
+            raise DedupeError("Target or temporary file changed before the atomic swap")
         rename_swap(parent_fd, temporary_name, target.path.name)
         swapped = True
         fsync_directory(parent_fd)
@@ -1712,10 +1713,11 @@ def replace_with_verified_clone(
             not named_file_matches_descriptor(parent_fd, target.path.name, temporary_fd)
             or not named_file_matches_descriptor(parent_fd, temporary_name, target_fd)
         ):
-            raise DedupeError("Échange atomique impossible à rattacher aux fichiers ouverts")
+            raise DedupeError("The atomic swap could not be matched to the open files")
+        saved_original_identity = identity_from_stat(os.fstat(target_fd))
         target_digest, target_identity = stable_digest_fd(temporary_fd, target.path)
         if target_digest != target.digest or target_identity.inode == target.identity.inode:
-            raise DedupeError(f"Vérification immédiate après bascule échouée : {target.path}")
+            raise DedupeError(f"Immediate check after the atomic swap failed: {target.path}")
         restore_file_times_fd(temporary_fd, target_metadata, target.path)
         swapped_target_identity = identity_from_stat(os.fstat(temporary_fd))
         target_provenance_tolerated = assert_metadata_matches_or_added_provenance_fd(
@@ -1729,10 +1731,10 @@ def replace_with_verified_clone(
         )
         if target_provenance_tolerated and not provenance_tolerated:
             raise DedupeError(
-                "com.apple.provenance ajouté après la préparation, rollback exigé."
+                "com.apple.provenance was added after preparation; restore is required."
             )
         if clone_id_fd(temporary_fd) != source_clone_id:
-            raise DedupeError(f"Clone APFS cible non traçable après bascule : {target.path}")
+            raise DedupeError(f"Target is not a verifiable APFS clone after the swap: {target.path}")
         swapped_target_identity = identity_from_stat(os.fstat(temporary_fd))
         journal.append("swapped", source=str(source.path), target=str(target.path), temporary=str(temporary))
         if after_swap is not None:
@@ -1741,10 +1743,10 @@ def replace_with_verified_clone(
             identity_from_stat(os.fstat(temporary_fd)) != swapped_target_identity
             or not named_file_matches_descriptor(parent_fd, target.path.name, temporary_fd)
         ):
-            raise DedupeError(f"Vérification après bascule échouée : {target.path}")
+            raise DedupeError(f"Final check after the atomic swap failed: {target.path}")
         target_digest, target_identity = stable_digest_fd(temporary_fd, target.path)
         if target_digest != target.digest or target_identity != swapped_target_identity:
-            raise DedupeError(f"Vérification après bascule échouée : {target.path}")
+            raise DedupeError(f"Final check after the atomic swap failed: {target.path}")
         restore_file_times_fd(temporary_fd, target_metadata, target.path)
         swapped_target_identity = identity_from_stat(os.fstat(temporary_fd))
         target_provenance_tolerated = assert_metadata_matches_or_added_provenance_fd(
@@ -1758,29 +1760,34 @@ def replace_with_verified_clone(
         )
         if target_provenance_tolerated and not provenance_tolerated:
             raise DedupeError(
-                "com.apple.provenance ajouté après la préparation, rollback exigé."
+                "com.apple.provenance was added after preparation; restore is required."
             )
         swapped_target_identity = identity_from_stat(os.fstat(temporary_fd))
         if not named_file_matches_descriptor(parent_fd, temporary_name, target_fd):
-            raise DedupeError(f"Copie de secours déplacée : {temporary}")
+            raise DedupeError(f"Saved original changed or moved: {temporary}")
         backup_digest, _ = stable_digest_fd(target_fd, temporary)
         if backup_digest != target.digest:
-            raise DedupeError(f"La copie de secours ne correspond plus à la cible initiale : {temporary}")
+            raise DedupeError(f"Saved original no longer matches the initial target: {temporary}")
         restore_file_times_fd(target_fd, target_metadata, temporary)
         assert_metadata_matches_fd(target_fd, temporary, target_metadata)
         if not named_file_matches_descriptor(parent_fd, temporary_name, target_fd):
-            raise DedupeError(f"Copie de secours déplacée avant suppression : {temporary}")
+            raise DedupeError(f"Saved original changed before cleanup: {temporary}")
         committed = True
         unlink_at_and_sync(parent_fd, temporary_name)
         journal.append("completed", source=str(source.path), target=str(target.path), temporary=str(temporary))
     except Exception as original_error:
         if swapped and not committed and temporary_fd is not None and target_fd is not None:
-            if (
+            target_changed = (
                 swapped_target_identity is None
                 or identity_from_stat(os.fstat(temporary_fd)) != swapped_target_identity
                 or not named_file_matches_descriptor(parent_fd, target.path.name, temporary_fd)
+            )
+            saved_original_changed = (
+                saved_original_identity is None
+                or identity_from_stat(os.fstat(target_fd)) != saved_original_identity
                 or not named_file_matches_descriptor(parent_fd, temporary_name, target_fd)
-            ):
+            )
+            if target_changed or saved_original_changed:
                 journal.append(
                     "rollback_refused_target_changed",
                     source=str(source.path),
@@ -1788,16 +1795,29 @@ def replace_with_verified_clone(
                     temporary=str(temporary),
                     error=str(original_error),
                 )
+                if not saved_original_changed and swapped_target_identity is not None:
+                    raise UnsafeTransactionError(
+                        "REVIEW NEEDED: the target changed during the final safety check.\n"
+                        f"{PROGRAM}: Data status: the current target was left as-is. "
+                        "apfs-dedupe did not delete either file. The original file is preserved at:\n"
+                        f"{PROGRAM}:   {temporary}\n"
+                        f"{PROGRAM}: Next step: keep both files and compare them before deleting either one."
+                    ) from original_error
                 raise UnsafeTransactionError(
-                    "Transaction interrompue après la bascule ; la cible a changé. "
-                    f"Aucune restauration automatique : l'original est conservé dans {temporary}."
+                    "ACTION REQUIRED: a file changed after replacement, and its final state "
+                    "could not be confirmed.\n"
+                    f"{PROGRAM}: Data status: automatic restore and cleanup stopped immediately "
+                    "to avoid further changes.\n"
+                    f"{PROGRAM}: Temporary file path: {temporary}\n"
+                    f"{PROGRAM}: Next step: stop apps using this folder, then inspect the target "
+                    "and temporary file before running apfs-dedupe again."
                 ) from original_error
             try:
                 rename_swap(parent_fd, temporary_name, target.path.name)
                 fsync_directory(parent_fd)
                 journal.append("rolled_back", source=str(source.path), target=str(target.path), temporary=str(temporary))
                 if not named_file_matches_descriptor(parent_fd, temporary_name, temporary_fd):
-                    raise DedupeError("Clone temporaire déplacé après rollback")
+                    raise DedupeError("Temporary clone changed after automatic restore")
                 unlink_at_and_sync(parent_fd, temporary_name)
             except Exception as rollback_error:
                 journal.append(
@@ -1808,7 +1828,12 @@ def replace_with_verified_clone(
                     error=str(rollback_error),
                 )
                 raise UnsafeTransactionError(
-                    f"Échec de transaction et de rollback. Conservez {temporary} et arrêtez-vous."
+                    "ACTION REQUIRED: automatic restore could not be completed.\n"
+                    f"{PROGRAM}: Data status: this replacement could not be confirmed. "
+                    "Processing stopped immediately to avoid further changes.\n"
+                    f"{PROGRAM}: Temporary file path: {temporary}\n"
+                    f"{PROGRAM}: Next step: stop apps using this folder, then inspect the target "
+                    "and temporary file before running apfs-dedupe again."
                 ) from rollback_error
         elif not swapped and temporary_fd is not None:
             if not named_file_matches_descriptor(parent_fd, temporary_name, temporary_fd):
@@ -1820,8 +1845,12 @@ def replace_with_verified_clone(
                     error=str(original_error),
                 )
                 raise UnsafeTransactionError(
-                    "Transaction interrompue avant la bascule ; le temporaire a changé. "
-                    f"Aucune suppression automatique : conservez {temporary}."
+                    "SAFETY STOP: a temporary clone changed before replacement.\n"
+                    f"{PROGRAM}: Data status: the target was not replaced, and apfs-dedupe did not "
+                    "delete it. The temporary file may have changed, moved, or been removed.\n"
+                    f"{PROGRAM}: Expected temporary-file path: {temporary}\n"
+                    f"{PROGRAM}: Next step: keep the target and inspect that path if it exists before "
+                    "running apfs-dedupe again."
                 ) from original_error
             unlink_at_and_sync(parent_fd, temporary_name)
         raise
@@ -1848,17 +1877,17 @@ def report(scan_result: ScanResult) -> dict[str, object]:
 def replacement_error_category(error: DedupeError) -> str:
     """Retourne une catégorie brève qui ne contient jamais un chemin."""
     if isinstance(error, ProvenancePreflightError):
-        return "incompatibilité com.apple.provenance"
+        return "com.apple.provenance not supported"
     if isinstance(error, MetadataMismatchError) or str(error).startswith(
-        "Métadonnées cible non préservées"
+        "Target metadata could not be preserved"
     ):
-        return "métadonnées cible non préservées"
+        return "target metadata could not be preserved"
     message = str(error)
-    if message.startswith("Fichier ouvert"):
-        return "fichier ouvert"
-    if "modifié" in message.lower():
-        return "fichier modifié pendant l'opération"
-    return "refus de sûreté"
+    if message.startswith("File is open"):
+        return "file is open"
+    if "changed" in message.lower():
+        return "file changed during the operation"
+    return "safety check did not pass"
 
 
 def format_apply_skip_reasons(skipped_replacements: Counter[str]) -> str:
@@ -1870,8 +1899,8 @@ def format_apply_skip_reasons(skipped_replacements: Counter[str]) -> str:
     detail = ", ".join(f"{count} {reason}" for reason, count in shown)
     hidden_categories = len(ordered) - len(shown)
     if hidden_categories:
-        detail += f", {hidden_categories} autre(s) catégorie(s)"
-    return f" ; {detail}"
+        detail += f", {hidden_categories} other reason(s)"
+    return f"; {detail}"
 
 
 def apply_report(
@@ -1965,7 +1994,7 @@ def run_apply(
     prospective_state_directory = (state_directory_option or roots[0] / DEFAULT_STATE_DIRECTORY).absolute()
     result = scan(roots, prospective_state_directory, minimum_size, progress, workers=workers)
     if result.errors:
-        raise DedupeError("Le scan a produit des erreurs ; mode apply refusé. Relancez après correction.")
+        raise DedupeError("The scan reported errors. Apply mode was not started. Fix them and run again.")
     state_directory = create_state_directory(roots, state_directory_option)
     run_id = f"run-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex}.jsonl"
     journal = Journal(state_directory / run_id)
@@ -1979,7 +2008,7 @@ def run_apply(
     ] = set()
     interrupted = False
     if progress is not None:
-        progress.phase(f"application : {targets_to_process} remplacement(s) à vérifier")
+        progress.phase(f"Apply: replacements to check: {targets_to_process}")
     previous_sigint_handler = signal.getsignal(signal.SIGINT)
 
     def request_interruption(_signum: int, _frame: object) -> None:
@@ -2008,7 +2037,7 @@ def run_apply(
                             and provenance_signature in known_provenance_failures
                             and provenance_tolerance_reason(source.path, target.path) is not None
                         ):
-                            skipped_replacements["incompatibilité com.apple.provenance"] += 1
+                            skipped_replacements["com.apple.provenance not supported"] += 1
                         elif replace_with_verified_clone(source, target, journal):
                             completed += 1
                         else:
@@ -2037,12 +2066,12 @@ def run_apply(
                 processed += 1
                 if progress is not None:
                     progress.update(
-                        "application",
+                        "Apply",
                         processed,
                         targets_to_process,
                         detail=(
-                            f"{completed} cloné(s), {already_cloned_count} déjà partagé(s), "
-                            f"{sum(skipped_replacements.values())} ignoré(s)"
+                            f"cloned: {completed}; already shared: {already_cloned_count}; "
+                            f"skipped safely: {sum(skipped_replacements.values())}"
                         ),
                     )
         if interrupted:
@@ -2066,7 +2095,7 @@ def run_apply(
     except Exception:
         if progress is not None:
             progress.phase(
-                f"application interrompue : {processed}/{targets_to_process} remplacement(s) terminé(s)"
+                f"Apply stopped early: {processed}/{targets_to_process} replacements checked"
             )
         raise
     finally:
@@ -2087,13 +2116,14 @@ def run_apply(
     if progress is not None:
         if interrupted:
             progress.phase(
-                f"application interrompue proprement : {processed}/{targets_to_process} remplacement(s), "
-                f"{completed} cloné(s), {skipped_count} ignoré(s){skipped_detail}"
+                f"STOPPED CLEANLY: Ctrl-C was requested after {processed}/{targets_to_process} "
+                f"replacements; {completed} cloned, {skipped_count} skipped safely{skipped_detail}. "
+                "The active replacement finished safely. Run the same command again to continue."
             )
         else:
             progress.phase(
-                f"application terminée : {completed} cloné(s), {already_cloned_count} déjà partagé(s), "
-                f"{skipped_count} ignoré(s){skipped_detail}"
+                f"Apply complete: cloned: {completed}; already shared: {already_cloned_count}; "
+                f"skipped safely: {skipped_count}{skipped_detail}"
             )
     else:
         print(json.dumps(summary, ensure_ascii=False, indent=2, sort_keys=True))
@@ -2134,7 +2164,7 @@ def run_recover(roots: Sequence[Path], state_directory_option: Path | None) -> i
                 os.fstat(fd).st_ino,
             ):
                 os.close(fd)
-                raise DedupeError(f"Racine remplacée avant la récupération : {root}")
+                raise DedupeError(f"Recovery root changed before recovery started: {root}")
             initial_path = file_descriptor_path(fd)
             root_handles.append((root, fd, initial_path))
         root_fds = {root: fd for root, fd, _ in root_handles}
@@ -2147,7 +2177,7 @@ def run_recover(roots: Sequence[Path], state_directory_option: Path | None) -> i
                 for line in lines:
                     entry = json.loads(line)
                     if not isinstance(entry, dict):
-                        raise ValueError("entrée de journal non objet")
+                        raise ValueError("journal entry is not an object")
                     temporary = entry.get("temporary")
                     if not temporary:
                         continue
@@ -2156,7 +2186,10 @@ def run_recover(roots: Sequence[Path], state_directory_option: Path | None) -> i
                     elif entry.get("event") in {"completed", "rolled_back"}:
                         pending.pop(str(temporary), None)
             except (OSError, ValueError, json.JSONDecodeError) as exc:
-                refused.append(f"{journal_path}: journal illisible, récupération refusée : {exc}")
+                refused.append(
+                    f"{journal_path}: journal could not be read ({exc}). Automatic cleanup was "
+                    "skipped; temporary files were kept."
+                )
                 continue
             for temporary_string, entry in pending.items():
                 temporary = Path(temporary_string)
@@ -2164,19 +2197,29 @@ def run_recover(roots: Sequence[Path], state_directory_option: Path | None) -> i
                 digest = str(entry["digest"]) if "digest" in entry else None
                 expected_metadata = entry.get("metadata")
                 if not valid_recovery_paths(roots, temporary, target):
-                    refused.append(f"{temporary}: chemin de récupération non sûr, suppression refusée")
+                    refused.append(
+                        f"{temporary}: recovery path is not safe. Automatic cleanup was skipped; "
+                        "the temporary file was kept."
+                    )
                     continue
                 if not isinstance(expected_metadata, dict):
-                    refused.append(f"{temporary}: métadonnées de journal absentes, suppression refusée")
+                    refused.append(
+                        f"{temporary}: journal metadata is missing. Automatic cleanup was skipped; "
+                        "the temporary file was kept."
+                    )
                     continue
                 expected_snapshot = deserialize_metadata_snapshot(expected_metadata)
                 if expected_snapshot is None:
-                    refused.append(f"{temporary}: métadonnées de journal invalides, suppression refusée")
+                    refused.append(
+                        f"{temporary}: journal metadata is invalid. Automatic cleanup was skipped; "
+                        "the temporary file was kept."
+                    )
                     continue
                 containing = find_containing_root(temporary, roots)
                 if containing is None:
                     refused.append(
-                        f"{temporary}: chemin de récupération hors racine, suppression refusée"
+                        f"{temporary}: recovery path is outside the allowed root. Automatic cleanup "
+                        "was skipped; the temporary file was kept."
                     )
                     continue
                 relative_parent = temporary.relative_to(containing).parts[:-1]
@@ -2230,10 +2273,14 @@ def run_recover(roots: Sequence[Path], state_directory_option: Path | None) -> i
                         recovered.append(str(temporary))
                     else:
                         refused.append(
-                            f"{temporary}: contenu ou métadonnées ambigus, suppression automatique refusée"
+                            f"{temporary}: content or metadata could not be verified. Automatic cleanup "
+                            "was skipped; the temporary file was kept for review."
                         )
                 except (OSError, DedupeError) as exc:
-                    refused.append(f"{temporary}: {exc}")
+                    refused.append(
+                        f"{temporary}: recovery could not be confirmed ({exc}). Check whether the "
+                        "temporary-file path still exists before taking any action."
+                    )
                 finally:
                     for file_descriptor in (target_fd, temporary_fd, parent_fd):
                         if file_descriptor is not None:
@@ -2259,7 +2306,7 @@ def run_recover(roots: Sequence[Path], state_directory_option: Path | None) -> i
 def positive_minimum_size(value: str) -> int:
     parsed = int(value)
     if parsed < 1:
-        raise argparse.ArgumentTypeError("--min-size doit être supérieur ou égal à 1")
+        raise argparse.ArgumentTypeError("--min-size must be at least 1")
     return parsed
 
 
@@ -2267,7 +2314,7 @@ def positive_workers(value: str) -> int:
     parsed = int(value)
     if not 1 <= parsed <= MAX_SCAN_WORKERS:
         raise argparse.ArgumentTypeError(
-            f"--workers doit être compris entre 1 et {MAX_SCAN_WORKERS}"
+            f"--workers must be between 1 and {MAX_SCAN_WORKERS}"
         )
     return parsed
 
@@ -2283,8 +2330,11 @@ def normalize_command_arguments(argv: list[str] | None) -> list[str]:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description=__doc__,
-        epilog="Sans sous-commande, un répertoire déclenche directement la déduplication.",
+        description=(
+            "Safely replace identical files with verified APFS clones. "
+            "Hard links are never created."
+        ),
+        epilog="Without a subcommand, target folders are deduplicated directly.",
     )
     parser.add_argument("--version", action="version", version=f"{PROGRAM} {VERSION}")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -2294,21 +2344,24 @@ def build_parser() -> argparse.ArgumentParser:
             "targets",
             type=Path,
             nargs="+",
-            help="Un ou plusieurs répertoires APFS à analyser (même volume)",
+            help="one or more APFS folders on the same volume",
         )
-        command.add_argument("--state-dir", type=Path, help="Répertoire de journaux privé")
+        command.add_argument("--state-dir", type=Path, help="private journal folder")
         if name in {"audit", "apply"}:
             command.add_argument(
                 "--min-size",
                 type=positive_minimum_size,
                 default=4096,
-                help="Taille minimale en octets",
+                help="minimum file size in bytes",
             )
             command.add_argument(
                 "--workers",
                 type=positive_workers,
                 default=DEFAULT_SCAN_WORKERS,
-                help="Lectures parallèles — usage test uniquement, les benchmarks montrent qu'un seul worker est plus rapide sur disque APFS",
+                help=(
+                    "parallel reads for testing only; benchmarks show that one worker is faster "
+                    "on APFS disks"
+                ),
             )
     apply = subparsers.choices["apply"]
     # Compatibilité avec les commandes antérieures : cette option n'a plus d'effet.
@@ -2324,7 +2377,7 @@ def main(argv: list[str] | None = None) -> int:
         roots, dropped = normalize_roots(args.targets)
         if dropped:
             print(
-                f"{PROGRAM}: chemin(s) ignoré(s) car contenu(s) dans un autre : "
+                f"{PROGRAM}: Skipped nested target folder(s): "
                 f"{', '.join(str(path) for path in dropped)}",
                 file=sys.stderr,
             )
@@ -2339,17 +2392,24 @@ def main(argv: list[str] | None = None) -> int:
             return run_apply(roots, args.state_dir, args.min_size, progress, workers=args.workers)
         if args.command == "recover":
             return run_recover(roots, args.state_dir)
-        raise AssertionError("Sous-commande inconnue")
+        raise AssertionError("Unknown subcommand")
     except KeyboardInterrupt:
         progress.finish()
         print(
-            f"{PROGRAM}: interruption immédiate ; vérifiez le journal avant toute récupération.",
+            f"{PROGRAM}: INTERRUPTED: Ctrl-C stopped the command immediately.\n"
+            f"{PROGRAM}: Data status: temporary files may remain if apply or recover had started.\n"
+            f"{PROGRAM}: Next step: keep any .tmp.apfs-dedupe-* files and run recover with the "
+            "same roots.",
             file=sys.stderr,
         )
         return 130
+    except UnsafeTransactionError as exc:
+        progress.finish()
+        print(f"{PROGRAM}: {exc}", file=sys.stderr)
+        return 2
     except (DedupeError, OSError, subprocess.TimeoutExpired) as exc:
         progress.finish()
-        print(f"{PROGRAM}: échec fermé : {exc}", file=sys.stderr)
+        print(f"{PROGRAM}: ERROR: {exc}", file=sys.stderr)
         return 2
     finally:
         progress.finish()
